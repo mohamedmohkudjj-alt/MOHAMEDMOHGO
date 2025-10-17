@@ -1,0 +1,289 @@
+
+<!doctype html>
+<html lang="ar">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width,initial-scale=1" />
+	<title>موقع يوتيوب مصغر (بدون سيرفر)</title>
+	<style>
+		:root{--red:#cc0000;--bg:#f7f7f7;--card:#fff}
+		*{box-sizing:border-box}
+		body{font-family:Segoe UI,Arial,sans-serif;margin:0;padding:0;background:var(--bg);color:#111;direction:rtl}
+		header{background:var(--card);padding:12px 20px;border-bottom:1px solid #eee;display:flex;align-items:center;justify-content:space-between}
+		header h1{margin:0;font-size:18px}
+		header .actions{display:flex;gap:8px}
+		a.button,button{background:var(--red);color:#fff;border:none;padding:8px 12px;border-radius:6px;text-decoration:none;cursor:pointer}
+		main{padding:20px}
+		.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+		.card{background:var(--card);padding:10px;border:1px solid #eee;border-radius:8px}
+		.thumb{height:130px;background:#ddd;border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+		.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+		.meta{color:#666;font-size:12px;margin-top:6px}
+		form{display:flex;flex-direction:column;gap:8px;max-width:680px}
+		label{display:block}
+		input[type="text"],textarea{padding:8px;border:1px solid #ccc;border-radius:6px;width:100%}
+		.modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.5);z-index:40}
+		.modal.open{display:flex}
+		.sheet{background:#fff;padding:16px;border-radius:8px;max-width:1100px;width:100%;max-height:88vh;overflow:auto}
+		.watch-video{max-width:900px}
+		.row{display:flex;gap:12px}
+		.col{flex:1}
+		.small{font-size:13px;color:#666}
+		footer{padding:12px;text-align:center;color:#666}
+		.controls{display:flex;gap:8px;align-items:center}
+		.search{padding:8px;border-radius:6px;border:1px solid #ccc}
+		.empty{padding:40px;text-align:center;color:#666}
+	</style>
+</head>
+<body>
+		<header>
+			<h1>موقع محمد بن عيسى</h1>
+		<div class="actions">
+			<input id="search" class="search" type="text" placeholder="ابحث عن فيديو..." />
+			<button id="openUpload">رفع فيديو</button>
+		</div>
+	</header>
+
+	<main>
+		<section id="listSection">
+			<div id="grid" class="grid"></div>
+			<div id="empty" class="empty" style="display:none">لا توجد فيديوهات بعد — جرّب رفع واحد.</div>
+		</section>
+	</main>
+
+	<div id="uploadModal" class="modal" aria-hidden="true">
+		<div class="sheet">
+			<h2>رفع فيديو جديد</h2>
+			<form id="uploadForm">
+				<label>العنوان<br><input name="title" type="text" placeholder="عنوان الفيديو (اختياري)"></label>
+				<label>الوصف<br><textarea name="description" rows="3" placeholder="شرح موجز"></textarea></label>
+				<label>اختر ملف الفيديو<br><input id="fileInput" name="video" type="file" accept="video/*" required></label>
+				<div class="row">
+					<div class="col controls">
+						<button type="submit">رفع وحفظ</button>
+						<button type="button" id="cancelUpload" style="background:#666">إلغاء</button>
+					</div>
+					<div class="col small" id="uploadInfo"></div>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<div id="watchModal" class="modal" aria-hidden="true">
+		<div class="sheet">
+			<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+				<h2 id="watchTitle">تشغيل</h2>
+				<div><button id="closeWatch" style="background:#666">إغلاق</button></div>
+			</div>
+			<div class="watch-video">
+				<video id="watchPlayer" controls style="width:100%;height:auto;background:#000">متصفحك لا يدعم تشغيل الفيديو.</video>
+				<p id="watchDesc" class="small"></p>
+				<p class="small" id="watchMeta"></p>
+			</div>
+		</div>
+	</div>
+
+	<footer>هذا مثال تعليمي — الملفات تُخزن محلياً في متصفحك باستخدام IndexedDB.</footer>
+
+	<script>
+		// Utility: simple IndexedDB wrapper
+		const DB_NAME = 'mini_youtube_db_v1';
+		const STORE = 'videos';
+		let db;
+
+		function openDB(){
+			return new Promise((resolve, reject) => {
+				const req = indexedDB.open(DB_NAME, 1);
+				req.onupgradeneeded = e => {
+					const d = e.target.result;
+					if (!d.objectStoreNames.contains(STORE)){
+						d.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
+					}
+				};
+				req.onsuccess = e => { db = e.target.result; resolve(db); };
+				req.onerror = e => reject(e.target.error);
+			});
+		}
+
+		function addVideo(record){
+			return new Promise((resolve, reject) => {
+				const tx = db.transaction(STORE, 'readwrite');
+				const store = tx.objectStore(STORE);
+				const r = store.add(record);
+				r.onsuccess = () => resolve(r.result);
+				r.onerror = e => reject(e.target.error);
+			});
+		}
+
+		function getAllVideos(){
+			return new Promise((resolve, reject) => {
+				const tx = db.transaction(STORE, 'readonly');
+				const store = tx.objectStore(STORE);
+				const req = store.getAll();
+				req.onsuccess = () => resolve(req.result);
+				req.onerror = e => reject(e.target.error);
+			});
+		}
+
+		function getVideo(id){
+			return new Promise((resolve, reject) => {
+				const tx = db.transaction(STORE, 'readonly');
+				const store = tx.objectStore(STORE);
+				const req = store.get(Number(id));
+				req.onsuccess = () => resolve(req.result);
+				req.onerror = e => reject(e.target.error);
+			});
+		}
+
+		function deleteVideo(id){
+			return new Promise((resolve,reject)=>{
+				const tx = db.transaction(STORE, 'readwrite');
+				const store = tx.objectStore(STORE);
+				const req = store.delete(Number(id));
+				req.onsuccess = () => resolve();
+				req.onerror = e => reject(e.target.error);
+			});
+		}
+
+		// Thumbnail capture from video blob
+		function captureThumbnailFromBlob(blob){
+			return new Promise((resolve, reject) => {
+				const url = URL.createObjectURL(blob);
+				const v = document.createElement('video');
+				v.preload = 'metadata';
+				v.src = url;
+				v.muted = true;
+				v.playsInline = true;
+				v.crossOrigin = 'anonymous';
+				v.addEventListener('loadeddata', () => {
+					// seek to 0.5s if possible
+					const seekTo = Math.min(0.5, (v.duration || 0));
+					const onSeeked = () => {
+						try{
+							const canvas = document.createElement('canvas');
+							canvas.width = Math.min(320, v.videoWidth || 320);
+							canvas.height = Math.min(180, v.videoHeight || 180);
+							const ctx = canvas.getContext('2d');
+							ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+							const data = canvas.toDataURL('image/jpeg', 0.75);
+							URL.revokeObjectURL(url);
+							resolve(data);
+						}catch(err){
+							URL.revokeObjectURL(url);
+							resolve('');
+						}
+					};
+					v.currentTime = seekTo;
+					v.addEventListener('seeked', onSeeked, { once: true });
+				}, { once: true });
+				v.onerror = () => { URL.revokeObjectURL(url); resolve(''); };
+			});
+		}
+
+		// UI wiring
+		const openUpload = document.getElementById('openUpload');
+		const uploadModal = document.getElementById('uploadModal');
+		const uploadForm = document.getElementById('uploadForm');
+		const cancelUpload = document.getElementById('cancelUpload');
+		const fileInput = document.getElementById('fileInput');
+		const uploadInfo = document.getElementById('uploadInfo');
+		const grid = document.getElementById('grid');
+		const empty = document.getElementById('empty');
+		const watchModal = document.getElementById('watchModal');
+		const watchPlayer = document.getElementById('watchPlayer');
+		const watchTitle = document.getElementById('watchTitle');
+		const watchDesc = document.getElementById('watchDesc');
+		const watchMeta = document.getElementById('watchMeta');
+		const closeWatch = document.getElementById('closeWatch');
+		const searchInput = document.getElementById('search');
+
+		openUpload.addEventListener('click', ()=>{ uploadModal.classList.add('open'); uploadModal.setAttribute('aria-hidden','false');});
+		cancelUpload.addEventListener('click', ()=>{ uploadModal.classList.remove('open'); uploadModal.setAttribute('aria-hidden','true'); uploadForm.reset(); uploadInfo.textContent='';});
+
+		uploadForm.addEventListener('submit', async (e)=>{
+			e.preventDefault();
+			const f = fileInput.files[0];
+			if(!f) return alert('اختر ملف فيديو');
+			uploadInfo.textContent = 'جارِ تجهيز الفيديو...';
+			const title = uploadForm.title.value.trim() || f.name;
+			const description = uploadForm.description.value.trim() || '';
+			const blob = f.slice(0, f.size, f.type);
+			const thumb = await captureThumbnailFromBlob(f).catch(()=> '');
+			const rec = { title, description, blob, thumbnail: thumb, mimetype: f.type, size: f.size, createdAt: new Date().toISOString() };
+			try{
+				const id = await addVideo(rec);
+				uploadInfo.textContent = 'تم الرفع بنجاح';
+				uploadForm.reset();
+				uploadModal.classList.remove('open');
+				uploadModal.setAttribute('aria-hidden','true');
+				renderList();
+			}catch(err){
+				console.error(err); alert('فشل الحفظ: '+err.message);
+			}
+		});
+
+		async function renderList(filter=''){
+			const items = await getAllVideos();
+			const sorted = items.sort((a,b)=> new Date(b.createdAt) - new Date(a.createdAt));
+			const filtered = sorted.filter(v => !filter || (v.title && v.title.toLowerCase().includes(filter)) || (v.description && v.description.toLowerCase().includes(filter)));
+			grid.innerHTML = '';
+			if(filtered.length === 0){ empty.style.display = 'block'; return; } else { empty.style.display = 'none'; }
+			for(const v of filtered){
+				const card = document.createElement('div'); card.className='card';
+				const thumb = document.createElement('div'); thumb.className='thumb';
+				const img = document.createElement('img');
+				img.alt = v.title || 'thumb';
+				img.src = v.thumbnail || 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="100%" height="100%" fill="%23ddd"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" font-size="20" fill="%23666">فيديو</text></svg>';
+				thumb.appendChild(img);
+				const h = document.createElement('h3'); h.textContent = v.title || 'بدون عنوان';
+				h.style.margin='8px 0 0 0';
+				const meta = document.createElement('div'); meta.className='meta'; meta.textContent = new Date(v.createdAt).toLocaleString();
+				const actions = document.createElement('div'); actions.style.marginTop='8px'; actions.style.display='flex'; actions.style.gap='8px';
+				const play = document.createElement('button'); play.textContent='تشغيل'; play.addEventListener('click', ()=> openWatch(v.id));
+				const del = document.createElement('button'); del.textContent='حذف'; del.style.background='#666'; del.addEventListener('click', async ()=>{ if(confirm('حذف هذا الفيديو؟')){ await deleteVideo(v.id); renderList(searchInput.value.trim().toLowerCase()); }});
+				actions.appendChild(play); actions.appendChild(del);
+				card.appendChild(thumb); card.appendChild(h); card.appendChild(meta); card.appendChild(actions);
+				grid.appendChild(card);
+			}
+		}
+
+		async function openWatch(id){
+			const v = await getVideo(id);
+			if(!v) return alert('الفيديو غير موجود');
+			watchTitle.textContent = v.title || 'تشغيل';
+			watchDesc.textContent = v.description || '';
+			watchMeta.textContent = `الحجم: ${Math.round((v.size||0)/1024)} KB — مرفوع: ${new Date(v.createdAt).toLocaleString()}`;
+			// create object URL for blob
+			const blob = v.blob || v.video || v.data;
+			if(!blob){ alert('لا يوجد ملف'); return; }
+			const url = URL.createObjectURL(blob);
+			watchPlayer.src = url;
+			watchPlayer.play().catch(()=>{});
+			watchModal.classList.add('open'); watchModal.setAttribute('aria-hidden','false');
+			// revoke old URL when closed
+			watchModal.dataset.currentUrl = url;
+		}
+
+		closeWatch.addEventListener('click', ()=>{
+			watchModal.classList.remove('open'); watchModal.setAttribute('aria-hidden','true');
+			try{ const u = watchModal.dataset.currentUrl; if(u){ URL.revokeObjectURL(u); watchPlayer.pause(); watchPlayer.src = ''; delete watchModal.dataset.currentUrl; } }catch(e){}
+		});
+
+		searchInput.addEventListener('input', ()=>{
+			renderList(searchInput.value.trim().toLowerCase());
+		});
+
+		// Init
+		(async ()=>{
+			try{
+				await openDB();
+				renderList();
+			}catch(err){
+				console.error('IDB init failed', err);
+				document.body.innerHTML = '<p style="padding:20px">لم يتم تهيئة قاعدة البيانات في متصفحك: '+(err && err.message)+'<br>جرب متصفح حديث (Chrome/Edge/Firefox) وافتح الملف عبر http(s) إن لزم.</p>';
+			}
+		})();
+	</script>
+</body>
+</html>
+
